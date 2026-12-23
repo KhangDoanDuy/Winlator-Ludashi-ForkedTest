@@ -12,7 +12,7 @@ object SteamStorage {
         check(!SteamSession.downloading && !SteamSession.gameActive) { "Pause downloads and close games first" }
         if (directory == null) { context.getSharedPreferences("steam-settings", 0).edit().remove("download-root").apply(); return }
         require(directory.isAbsolute) { "Choose an absolute filesystem path" }
-        val root = File(directory.canonicalFile, "LudashiSteam").apply { check(mkdirs() || isDirectory) { "Cannot create Steam library" } }
+        val root = directory.canonicalFile.apply { check(mkdirs() || isDirectory) { "Cannot create Steam library" } }
         val probe = File.createTempFile(".ludashi-write-", ".tmp", root)
         try { probe.writeText("Steam library") } finally { probe.delete() }
         context.getSharedPreferences("steam-settings", 0).edit().putString("download-root", root.path).apply()

@@ -16,13 +16,16 @@ class SteamStorageTest {
         val context = RuntimeEnvironment.getApplication()
         val first = File(context.cacheDir, "library-one").apply { mkdirs() }
         SteamStorage.setRoot(context, first)
+        assertEquals(first.canonicalFile, SteamStorage.root(context))
         val dir = SteamStorage.download(context, 701, "Game One")
         File(dir, "save.dat").writeText("keep")
         val record = SteamStorage.record(JSONObject("""{"config":{"installdir":"Game One"}}"""), dir)
-        SteamStorage.setRoot(context, File(context.cacheDir, "library-two"))
+        val second = File(context.cacheDir, "library-two")
+        SteamStorage.setRoot(context, second)
+        assertEquals(second.canonicalFile, SteamStorage.root(context))
         assertEquals(dir, SteamStorage.directory(context, record))
         assertEquals(dir, SteamStorage.download(context, 701, "Game One"))
-        assertEquals(File(context.cacheDir, "library-two/LudashiSteam/New Game").canonicalFile, SteamStorage.download(context, 702, "New Game"))
+        assertEquals(File(second, "New Game").canonicalFile, SteamStorage.download(context, 702, "New Game"))
         assertEquals("keep", File(dir, "save.dat").readText())
     }
     @Test fun legacyPartialDownloadKeepsItsChunksAfterChangingDefault() {
