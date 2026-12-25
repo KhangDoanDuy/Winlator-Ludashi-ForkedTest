@@ -460,6 +460,23 @@ object SteamSession {
                 { appId -> active.getPicsAccessTokens(listOf(appId), emptyList()) })
         }
     }
+    fun scanExisting(context: Context, root: File, onComplete: (SteamStorage.ExistingInstallScan) -> Unit = {}) {
+        work {
+            val result = if (!signedIn) {
+                SteamStorage.ExistingInstallScan(0, 0, listOf("Sign in to Steam before importing games"))
+            } else {
+                runCatching {
+                    SteamStorage.scanExistingInstalls(context.applicationContext, root, ::info)
+                }.getOrElse { error ->
+                    SteamStorage.ExistingInstallScan(0, 0, listOf(error.message ?: "Could not scan Steam library"))
+                }
+            }
+            main.post {
+                if (result.imported > 0) SteamGames.changed()
+                onComplete(result)
+            }
+        }
+    }
     @Volatile var installRequestId = 0
         private set
     @Volatile var installError = ""

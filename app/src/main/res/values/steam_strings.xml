@@ -41,6 +41,7 @@
     <string name="steam_ui_downloads">Downloads</string>
     <string name="steam_ui_game_details">Game details</string>
     <string name="steam_ui_games">Games</string>
+    <string name="steam_ui_import_library">Import Steam library</string>
     <string name="steam_ui_library">Library</string>
     <string name="steam_ui_no_downloads">No active downloads</string>
     <string name="steam_ui_no_games">No games found</string>

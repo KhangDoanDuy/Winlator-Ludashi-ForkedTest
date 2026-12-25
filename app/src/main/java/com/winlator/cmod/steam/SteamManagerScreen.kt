@@ -2,7 +2,11 @@ package com.winlator.cmod.steam
 
 import com.winlator.cmod.ui.uiStr
 
+import android.content.Intent
 import android.widget.ImageView
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
@@ -41,6 +45,23 @@ import java.io.File
     var menu by remember { mutableStateOf(false) }
     var sorting by remember { mutableStateOf(false) }
     var sort by rememberSaveable { mutableStateOf("Recent") }
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                val path = com.winlator.cmod.core.FileUtils.getFilePathFromUri(context, uri)
+                check(!path.isNullOrBlank()) { "Could not access the selected folder" }
+                File(path).canonicalFile.also { check(it.isDirectory && it.canRead()) { "Selected folder is not readable" } }
+            }.onSuccess { root ->
+                SteamSession.scanExisting(context, root) { result ->
+                    Toast.makeText(context, result.summary(), Toast.LENGTH_LONG).show()
+                }
+            }.onFailure { error ->
+                Toast.makeText(context, error.message ?: "Could not access the selected folder", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+    val downloadRoot = remember(context) { SteamStorage.root(context).canonicalFile }
     val apps = rememberSteamLibrary(context, state.library)
     val demos = rememberSteamLibrary(context, state.library, filterType = "demo")
     val installedApps = remember(apps, demos) { (apps + demos).filter { it.containerName == "Steam · Installed" } }
@@ -50,6 +71,11 @@ import java.io.File
     val achievementCache = user.achievements
     LaunchedEffect(state.signedIn, state.libraryLoading) {
         if (state.signedIn && !state.libraryLoading && !state.gameActive) SteamUserData.refreshProfile(context)
+    }
+    LaunchedEffect(state.signedIn, state.libraryLoading, downloadRoot) {
+        if (state.signedIn && !state.libraryLoading && !state.gameActive) {
+            SteamSession.scanExisting(context, downloadRoot)
+        }
     }
     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(MaterialTheme.colorScheme.primary.copy(alpha = .09f), MaterialTheme.colorScheme.background))).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)).imePadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -119,6 +145,10 @@ import java.io.File
                                 TextButton(onClick = { sorting = true }) { Icon(Icons.Outlined.SwapVert, null); Text(steamSortLabel(sort)); Icon(Icons.Outlined.ArrowDropDown, null) }
                                 DropdownMenu(sorting, { sorting = false }) { listOf("Recent", "Name", "Playtime").forEach { title -> DropdownMenuItem(text = { Text(steamSortLabel(title)) }, onClick = { sort = title; sorting = false }) } }
                             }
+                            if (tab == 0) IconButton(
+                                enabled = state.signedIn && !state.gameActive && !state.downloading,
+                                onClick = { folderPicker.launch(null) },
+                            ) { Icon(Icons.Outlined.FolderOpen, uiStr(R.string.steam_ui_import_library)) }
                             IconButton(onClick = { grid = !grid }) { Icon(if (grid) Icons.Outlined.ViewList else Icons.Outlined.GridView, uiStr(R.string.steam_ui_layout)) }
                         }
                         if (search) OutlinedTextField(query, { query = it }, label = { Text(uiStr(R.string.steam_ui_search)) }, leadingIcon = { Icon(Icons.Outlined.Search, null) }, singleLine = true, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp))

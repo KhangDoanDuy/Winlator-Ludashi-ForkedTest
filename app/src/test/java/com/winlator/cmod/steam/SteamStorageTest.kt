@@ -36,6 +36,41 @@ class SteamStorageTest {
         assertEquals(partial.canonicalFile, SteamStorage.download(context, 704, "Partial"))
         assertEquals("verified chunk", File(partial, "chunk.bin").readText())
     }
+    @Test fun importsInstalledGamesFromSteamLibraryManifestsWithoutReimportingRecords() {
+        val context = RuntimeEnvironment.getApplication()
+        val steamApps = File(context.cacheDir, "import-library/steamapps").apply { mkdirs() }
+        val common = File(steamApps, "common").apply { mkdirs() }
+        val game = File(common, "Imported Game").apply { mkdirs() }
+        File(steamApps, "appmanifest_706.acf").writeText(
+            "\"AppState\"\n{\n\"appid\" \"706\"\n\"installdir\" \"Imported Game\"\n}\n"
+        )
+        val appInfo: (Int) -> JSONObject = { id ->
+            assertEquals(706, id)
+            JSONObject("""{"common":{"name":"Imported Game","type":"game"},"config":{"installdir":"Imported Game"}}""")
+        }
+
+        val first = SteamStorage.scanExistingInstalls(context, File(steamApps.parentFile, "steamapps"), appInfo)
+
+        assertEquals(1, first.imported)
+        assertEquals(game.canonicalFile, SteamStorage.directory(context, SteamGames.info(context, 706)))
+        val second = SteamStorage.scanExistingInstalls(context, steamApps, { error("Existing records must not refetch app metadata") })
+        assertEquals(0, second.imported)
+        assertEquals(1, second.skipped)
+    }
+    @Test fun scannerRejectsManifestPathsOutsideSteamLibrary() {
+        val context = RuntimeEnvironment.getApplication()
+        val steamApps = File(context.cacheDir, "unsafe-library/steamapps").apply { mkdirs() }
+        File(steamApps, "common").mkdirs()
+        File(steamApps, "appmanifest_707.acf").writeText(
+            "\"AppState\"\n{\n\"appid\" \"707\"\n\"installdir\" \"../outside\"\n}\n"
+        )
+
+        val result = SteamStorage.scanExistingInstalls(context, steamApps.parentFile, { error("Invalid paths must be rejected before metadata lookup") })
+
+        assertEquals(0, result.imported)
+        assertEquals(1, result.skipped)
+        assertFalse(File(context.filesDir, "steam-library/707.json").exists())
+    }
     @Test fun uninstallUsesRecordedExternalLocationAndPreservesLibrarySiblings() {
         val context = RuntimeEnvironment.getApplication()
         SteamStorage.setRoot(context, File(context.cacheDir, "uninstall-external"))

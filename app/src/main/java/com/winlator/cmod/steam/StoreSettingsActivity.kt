@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.widget.Toast
 import com.winlator.cmod.R
 import com.winlator.cmod.ui.uiStr
 import kotlinx.coroutines.Dispatchers
@@ -45,8 +46,16 @@ class StoreSettingsActivity : ImmersiveSteamActivity() {
                         val path = com.winlator.cmod.core.FileUtils.getFilePathFromUri(this@StoreSettingsActivity, uri)
                         check(!path.isNullOrBlank()) { uiStr(R.string.steam_folder_unavailable) }
                         SteamStorage.setRoot(this@StoreSettingsActivity, java.io.File(path))
+                        java.io.File(path)
                     } }
                     error = result.exceptionOrNull()?.message.orEmpty(); folder = SteamStorage.root(this@StoreSettingsActivity).path
+                    result.getOrNull()?.takeIf { SteamSession.signedIn }?.let { root ->
+                        SteamSession.scanExisting(this@StoreSettingsActivity, root) { scan ->
+                            if (scan.imported > 0 || scan.errors.isNotEmpty()) {
+                                Toast.makeText(this@StoreSettingsActivity, scan.summary(), Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
                 }
             }
             fun speedLabel(index: Int) = uiStr(when (index) { 0 -> R.string.steam_ui_slow; 3 -> R.string.steam_ui_blazing; 4 -> R.string.steam_download_custom; else -> R.string.steam_ui_fast })
