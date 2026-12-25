@@ -57,6 +57,59 @@ class SteamStorageTest {
         assertEquals(0, second.imported)
         assertEquals(1, second.skipped)
     }
+    @Test fun importingDlcMarksItsParentDepotAndRescanningDoesNotDuplicateIt() {
+        val context = RuntimeEnvironment.getApplication()
+        val steamApps = File(context.cacheDir, "dlc-import-library/steamapps").apply { mkdirs() }
+        val common = File(steamApps, "common").apply { mkdirs() }
+        val parentGame = File(common, "Parent Game").apply { mkdirs() }
+        val dlcGame = File(common, "DLC Content").apply { mkdirs() }
+        File(steamApps, "appmanifest_708.acf").writeText(
+            "\"AppState\"\n{\n\"appid\" \"708\"\n\"installdir\" \"Parent Game\"\n}\n"
+        )
+        File(steamApps, "appmanifest_709.acf").writeText(
+            "\"AppState\"\n{\n\"appid\" \"709\"\n\"installdir\" \"DLC Content\"\n}\n"
+        )
+        val appInfo: (Int) -> JSONObject = { id ->
+            when (id) {
+                708 -> JSONObject("""{"common":{"name":"Parent Game","type":"game"},"config":{"installdir":"Parent Game"},
+                    "depots":{"1808":{"dlcappid":"709"}}}""")
+                709 -> JSONObject("""{"common":{"name":"DLC Content","type":"dlc","parent":"708"},
+                    "config":{"installdir":"DLC Content"}}""")
+                else -> error("Unexpected Steam app ID $id")
+            }
+        }
+
+        val first = SteamStorage.scanExistingInstalls(context, steamApps.parentFile, appInfo)
+        val parentRecord = SteamGames.info(context, 708)
+
+        assertEquals(2, first.imported)
+        assertEquals(parentGame.canonicalFile, SteamStorage.directory(context, parentRecord))
+        assertEquals(dlcGame.canonicalFile, SteamGames.directory(context, 709))
+        assertEquals(setOf(709), SteamCatalog.installedDlcIds(parentRecord))
+        assertEquals("1808:0:0", parentRecord.getString("ludashiInstalledDepots"))
+
+        val second = SteamStorage.scanExistingInstalls(context, steamApps, { error("Existing records must not refetch app metadata") })
+        assertEquals(0, second.imported)
+        assertEquals(setOf(709), SteamCatalog.installedDlcIds(SteamGames.info(context, 708)))
+    }
+    @Test fun importingDlcWithoutItsParentDoesNotCreateAParentRecordForTheDlcFolder() {
+        val context = RuntimeEnvironment.getApplication()
+        val steamApps = File(context.cacheDir, "orphan-dlc-library/steamapps").apply { mkdirs() }
+        val common = File(steamApps, "common").apply { mkdirs() }
+        File(common, "DLC Content").mkdirs()
+        File(steamApps, "appmanifest_710.acf").writeText(
+            "\"AppState\"\n{\n\"appid\" \"710\"\n\"installdir\" \"DLC Content\"\n}\n"
+        )
+
+        val result = SteamStorage.scanExistingInstalls(context, steamApps, {
+            JSONObject("""{"common":{"name":"DLC Content","type":"dlc","parent":"711"},
+                "config":{"installdir":"DLC Content"}}""")
+        })
+
+        assertEquals(1, result.imported)
+        assertTrue(File(context.filesDir, "steam-library/710.json").isFile)
+        assertFalse(File(context.filesDir, "steam-library/711.json").exists())
+    }
     @Test fun scannerRejectsManifestPathsOutsideSteamLibrary() {
         val context = RuntimeEnvironment.getApplication()
         val steamApps = File(context.cacheDir, "unsafe-library/steamapps").apply { mkdirs() }

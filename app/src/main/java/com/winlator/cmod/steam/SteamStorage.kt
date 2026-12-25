@@ -8,8 +8,9 @@ import java.io.File
 object SteamStorage {
     data class ExistingInstallScan(val imported: Int, val skipped: Int, val errors: List<String>) {
         fun summary(): String = when {
-            imported > 0 -> "Imported $imported Steam game${if (imported == 1) "" else "s"}" +
-                if (skipped > 0) " ($skipped skipped)" else ""
+            imported > 0 -> ("Imported $imported Steam game${if (imported == 1) "" else "s"}" +
+                if (skipped > 0) " ($skipped skipped)" else "") +
+                if (errors.isNotEmpty()) "; ${errors.first()}" else ""
             errors.isNotEmpty() -> errors.first()
             else -> "No installed Steam games found"
         }
@@ -51,6 +52,7 @@ object SteamStorage {
         var imported = 0
         var skipped = 0
         val errors = mutableListOf<String>()
+        val scannedApps = mutableMapOf<Int, JSONObject>()
         for (manifest in manifests) {
             try {
                 val filenameId = manifest.name.removePrefix("appmanifest_").removeSuffix(".acf").toIntOrNull()
@@ -69,19 +71,54 @@ object SteamStorage {
                 val recordFile = File(context.filesDir, "steam-library/$id.json")
                 if (recordFile.isFile) {
                     skipped++
-                    continue
+                    scannedApps[id] = JSONObject(recordFile.readText())
+                } else {
+                    val info = appInfo(id)
+                    val config = info.optJSONObject("config") ?: error("Steam app metadata has no launch configuration")
+                    config.put("installdir", installName)
+                    require(info.optJSONObject("common")?.optString("name").orEmpty().isNotBlank()) {
+                        "Steam app metadata has no game name"
+                    }
+                    SteamInstallRecord.write(context.filesDir, id, record(info, gameDirectory))
+                    imported++
+                    scannedApps[id] = info
                 }
-                val info = appInfo(id)
-                val config = info.optJSONObject("config") ?: error("Steam app metadata has no launch configuration")
-                config.put("installdir", installName)
-                require(info.optJSONObject("common")?.optString("name").orEmpty().isNotBlank()) {
-                    "Steam app metadata has no game name"
-                }
-                SteamInstallRecord.write(context.filesDir, id, record(info, gameDirectory))
-                imported++
             } catch (error: Exception) {
                 skipped++
                 errors.add("${manifest.name}: ${error.message ?: "could not import"}")
+            }
+        }
+
+        for ((id, info) in scannedApps) {
+            val commonInfo = info.optJSONObject("common") ?: continue
+            if (!commonInfo.optString("type").equals("dlc", ignoreCase = true)) continue
+            val parentId = commonInfo.optInt("parent").takeIf { it > 0 }
+                ?: info.optJSONObject("extended")?.optInt("fullgame")?.takeIf { it > 0 }
+                ?: continue
+            if (parentId == id) continue
+
+            val parentRecordFile = File(context.filesDir, "steam-library/$parentId.json")
+            if (!parentRecordFile.isFile) continue
+            try {
+                val parentInfo = scannedApps[parentId] ?: JSONObject(parentRecordFile.readText())
+                val dlcDepotIds = SteamCatalog.dlcDepotApps(parentInfo)
+                    .filterValues { it == id }
+                    .keys
+                if (dlcDepotIds.isEmpty()) continue
+
+                val parentRecord = JSONObject(parentRecordFile.readText())
+                val installedDepots = parentRecord.optString("ludashiInstalledDepots")
+                    .split(',')
+                    .filter { it.isNotBlank() }
+                    .toCollection(linkedSetOf())
+                val previousDepots = installedDepots.toSet()
+                dlcDepotIds.sorted().forEach { installedDepots.add("$it:0:0") }
+                if (installedDepots != previousDepots) {
+                    parentRecord.put("ludashiInstalledDepots", installedDepots.joinToString(","))
+                    SteamInstallRecord.write(context.filesDir, parentId, parentRecord)
+                }
+            } catch (error: Exception) {
+                errors.add("DLC $id: ${error.message ?: "could not link to its parent game"}")
             }
         }
         return ExistingInstallScan(imported, skipped, errors)
